@@ -99,6 +99,36 @@ JSON Schema参数验证
 
 运行时设置了模型轮数和工具调用次数上限，并对未知工具、重复调用 ID、无效参数和异常模型消息进行处理。
 
+### LangChain Agent 与对照评估
+
+保留自研 Agent，并新增基于 LangChain `create_agent()` 的实现：
+
+- 复用现有论文工具和参数验证
+- 使用 ChatOpenAI 连接阿里云百炼兼容接口
+- 将框架运行结果适配到现有评估接口
+- 支持 custom 与 langchain 两种后端的对照评估
+- 记录案例通过情况、模型轮数、工具调用数和耗时
+
+当前评估集用于基础行为验证，不能代表完整的科研回答质量。
+
+### LangGraph 多论文研究工作流
+
+提供具有明确步骤和人工确认环节的多论文比较流程：
+
+研究问题 → 查询候选论文 → 人工确认范围 → 逐篇检索证据 → 生成对比回答。
+
+支持：
+
+- 用户选择至少两篇论文
+- 取消或论文不足时结束流程
+- 按论文分别检索，保留章节、页码和原文来源
+- 记录单篇论文检索失败，并继续处理其他论文
+- 不足两篇论文具有可用证据时，不调用模型生成比较
+- 使用 SQLite 保存检查点
+- 通过任务 ID 跨进程恢复等待确认的任务
+
+当前多论文研究工作流通过命令行使用。
+
 ## 技术栈
 
 - Python
@@ -113,6 +143,10 @@ JSON Schema参数验证
 - Pydantic
 - JSON Schema / Tool Calling
 - unittest
+- LangChain
+- LangGraph
+- langchain-openai
+- langgraph-checkpoint-sqlite
 
 默认本地 Embedding 模型：
 
@@ -142,7 +176,9 @@ intfloat/multilingual-e5-small
 ├── retrieval/                # 语义检索和内容过滤
 ├── scripts/                  # 命令行工具与诊断脚本
 ├── tests/                    # 自动化测试
-└── utils/                    # PDF解析、章节识别和文本处理
+├── utils/                    # PDF解析、章节识别和文本处理
+├── framework_agent/          # LangChain适配与LangGraph研究工作流
+├── evaluation/               # Agent评估数据、执行与报告
 ```
 
 ## 环境要求
@@ -289,6 +325,54 @@ python -m scripts.ask_agent `
 
 `--show-trace` 会显示 Agent 的工具选择、调用参数和执行结果，便于检查回答依据与运行过程。
 
+## 多论文研究工作流
+
+先导入至少两篇含有 Chunk 的论文。
+
+启动任务：
+
+```powershell
+python -m scripts.research_papers start `
+    "比较选定论文使用的动力学分析方法，请注明章节和页码。"
+```
+
+命令会显示候选论文和任务 ID，然后等待后续确认。程序退出后，任务进度仍保存在 SQLite 中。
+
+使用真实任务 ID 和论文 ID 恢复：
+
+```powershell
+python -m scripts.research_papers --device cuda resume `
+    "任务ID" `
+    --paper-id "论文A的ID" `
+    --paper-id "论文B的ID"
+```
+
+取消等待确认的任务：
+
+```powershell
+python -m scripts.research_papers resume `
+    "任务ID" `
+    --cancel
+```
+
+`--device` 是全局参数，应放在 `resume` 前面。当前恢复入口用于等待人工确认的任务。
+
+## Agent 对照评估
+
+运行自研实现：
+
+```powershell
+python -m scripts.evaluate_agent --backend custom --device cuda
+```
+
+运行 LangChain 实现：
+
+```powershell
+python -m scripts.evaluate_agent --backend langchain --device cuda
+```
+
+默认报告保存在 `evaluation/reports/` 中。比较结果时应使用相同模型、数据集和论文库，并记录缓存及运行环境差异。
+
 ## 查看数据库内容
 
 ```powershell
@@ -310,7 +394,8 @@ python -m scripts.inspect_paper_database `
 data/
 ├── papers.db            # SQLite论文数据库
 ├── papers/              # 网页上传的PDF
-└── vector_indexes/      # Embedding向量缓存
+├── vector_indexes/      # Embedding向量缓存
+├── research_checkpoints.db  # 多论文研究任务检查点
 ```
 
 这些内容均属于本地运行数据，不会提交到 Git。
@@ -349,6 +434,11 @@ python -m unittest discover -s tests -v
 - 多轮Agent循环、终止条件和运行限制
 - Agent命令行入口与Gradio服务
 - Agent网页回调与索引重置
+- LangChain模型、工具适配与运行结果转换
+- 自研与LangChain Agent的统一评估入口
+- LangGraph人工确认、条件分支与证据收集
+- 多论文对比回答和证据不足处理
+- SQLite检查点关闭重开后的恢复
 
 ## 隐私与安全
 
@@ -369,22 +459,23 @@ python -m unittest discover -s tests -v
 - 当前向量检索为本地内存索引，不适合超大规模论文库。
 - 尚未实现关键词与向量混合检索、Reranker 和系统化 RAG 评估。
 - 检索效果仍受 PDF 解析质量、Chunk 划分和 Embedding 模型影响。
-- 当前 Agent 每次执行一个独立任务，尚未实现跨会话记忆和长期任务状态。
 - 当前 Agent 工具均为只读查询工具，不会自主修改或删除论文数据。
-- 当前多轮 Agent 使用自研轻量运行循环，尚未接入 LangGraph 等有状态工作流框架。
+- 自研 Agent 和 LangChain Agent 当前仍按独立任务运行，尚无跨任务长期记忆。
+- LangGraph 研究工作流支持检查点恢复，但尚未提供任务管理页面和通用失败重试入口。
+- 自研 Agent 的模型轮数与工具调用数限制，尚未等价迁移到 LangChain 实现。
+- 多论文比较依赖检索证据，尚未实现自动引用校验和统一上下文长度预算。
+- 现有 Agent 评估集规模较小，多论文工作流主要通过自动化行为测试与真实案例验收。
 
 ## 后续规划
 
 下一阶段将继续提高 Agent 的可验证性与工程交付能力：
 
-1. 建立 RAG 与 Agent 评估集和质量指标
-2. 增加查询改写、混合检索与 Reranker
-3. 为多论文比较等任务增加结构化输出
-4. 增加会话状态和可恢复的任务执行记录
-5. 根据工作流复杂度评估并接入 LangGraph
-6. 使用 FastAPI 提供服务接口
-7. 使用 Docker 完成可复现部署
-8. 增加日志、配置管理和基础可观测性
+1. 建立检索质量基线，引入 BM25、混合检索与 Reranker
+2. 扩充 RAG、Agent 与多论文研究工作流评估案例
+3. 使用 FastAPI 提供任务创建、查询和恢复接口
+4. 增加流式输出、运行追踪与耗时分析
+5. 使用 Docker 提供可复现部署
+6. 根据实际论文处理问题，改进 PDF 解析并引入 OCR
 
 后续质量优化包括：
 
