@@ -36,4 +36,3 @@ class ResearchState(TypedDict, total=False): # total=False 表示创建状态字
 
     answer: str # 最终研究回答
     message: str # 流程提示，例如没有可选论文、用户取消等
-    

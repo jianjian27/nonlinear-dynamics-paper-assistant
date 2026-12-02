@@ -104,4 +104,3 @@ class ResearchEvidenceNode:
                 "evidences": [],
                 "error": f"{type(exc).__name__}: {exc}",
             }
-

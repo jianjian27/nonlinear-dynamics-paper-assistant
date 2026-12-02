@@ -184,4 +184,3 @@ def summarize_evaluations(
         ),
         failed_case_ids=failed_case_ids,
     )
-

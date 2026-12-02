@@ -90,7 +90,3 @@ def load_evaluation_cases(
         )
 
     return tuple(cases)
-
-
-
-
